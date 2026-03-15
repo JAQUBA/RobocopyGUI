@@ -11,9 +11,9 @@ Runs at user level (`asInvoker`) — mapped network drives (e.g. Z:) are visible
 ```
 RobocopyGUI/
 ├── platformio.ini            # PlatformIO config (platform: JQB_MinGW)
-├── app.manifest              # Windows manifest (asInvoker + Common Controls v6)
-├── resources.rc              # Windows resources (icon + manifest)
 ├── resources/
+│   ├── app.manifest          # Windows manifest (asInvoker + Common Controls v6)
+│   ├── resources.rc          # Windows resources (icon + manifest)
 │   └── icon.ico              # Application icon
 ├── .github/
 │   └── copilot-instructions.md  # This file
