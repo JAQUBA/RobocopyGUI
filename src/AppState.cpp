@@ -31,7 +31,6 @@ DEFINE_GUID(IID_IFileOpenDialog_local,  0xD57C7288, 0xD4AD, 0x4768, 0xBE,0x02, 0
 #include <ctime>
 #include <cstring>
 #include <vector>
-#include <deque>
 
 // ============================================================================
 // Definicje zmiennych globalnych
@@ -469,76 +468,16 @@ void updateElapsedTime() {
 }
 
 // ============================================================================
-// Rolling log — ostatnie 200 linii w TextArea, pelny log w pliku robocopy
-// ============================================================================
-static const int MAX_LOG_LINES = 200;
-static std::deque<std::wstring> s_logLines;
-static bool s_lastLineComplete = true;
-
-// Dodaje tekst (moze zawierac wiele linii) do deque, przycina do MAX_LOG_LINES.
-// Sledzi czy ostatnia linia w deque jest kompletna (zakonczyla sie \n)
-// aby poprawnie laczyc fragmenty przychodzace z roznych chunkow pliku.
-static void addLogLines(const std::wstring& text) {
-    size_t start = 0;
-    bool firstSegment = true;
-
-    while (start < text.size()) {
-        size_t pos = text.find(L'\n', start);
-
-        std::wstring segment;
-        bool complete;
-
-        if (pos == std::wstring::npos) {
-            segment = text.substr(start);
-            complete = false;
-        } else {
-            segment = text.substr(start, pos - start);
-            complete = true;
-        }
-        if (!segment.empty() && segment.back() == L'\r') segment.pop_back();
-
-        // Pierwszy segment kontynuuje niekompletna poprzednia linie
-        if (firstSegment && !s_lastLineComplete && !s_logLines.empty()) {
-            s_logLines.back() += segment;
-        } else {
-            s_logLines.push_back(segment);
-        }
-
-        s_lastLineComplete = complete;
-        firstSegment = false;
-
-        if (pos == std::wstring::npos) break;
-        start = pos + 1;
-    }
-    // Przytnij do MAX_LOG_LINES
-    while ((int)s_logLines.size() > MAX_LOG_LINES) {
-        s_logLines.pop_front();
-    }
-}
-
-// Odswieza TextArea — ustawia caly tekst i przewija na dol
-static void refreshLogUI() {
-    if (!txtLog) return;
-    std::wstring full;
-    for (size_t i = 0; i < s_logLines.size(); i++) {
-        if (i > 0) full += L"\r\n";
-        full += s_logLines[i];
-    }
-    txtLog->setText(full);
-    // Przewin na dol
-    SendMessageW(txtLog->getHandle(), WM_VSCROLL, SB_BOTTOM, 0);
-}
-
-// ============================================================================
-// Logowanie do TextArea
+// Logowanie do TextArea (append — bez migania)
 // ============================================================================
 void logMsg(const wchar_t* msg) {
-    addLogLines(std::wstring(msg) + L"\r\n");
-    refreshLogUI();
+    if (!txtLog) return;
+    txtLog->append(std::wstring(msg) + L"\r\n");
 }
 
 void logMsg(const std::wstring& msg) {
-    logMsg(msg.c_str());
+    if (!txtLog) return;
+    txtLog->append(msg + L"\r\n");
 }
 
 // ============================================================================
@@ -553,6 +492,48 @@ static wchar_t s_lastFileName[MAX_PATH] = {};
 static volatile LONG s_fileNameDirty = 0;
 
 // ============================================================================
+// Parsowanie linii podsumowania robocopy
+// Format: "    TAG : N1 N2 N3 N4 N5 N6" — finalne statystyki
+// ============================================================================
+static bool parseSummaryLine(const char* line) {
+    const char* p = line;
+    while (*p == ' ' || *p == '\t') p++;
+
+    bool isDirs  = (strncmp(p, "Dirs :", 6) == 0);
+    bool isFiles = (strncmp(p, "Files :", 7) == 0);
+    bool isBytes = (strncmp(p, "Bytes :", 7) == 0);
+
+    if (!isDirs && !isFiles && !isBytes) return false;
+
+    p += isDirs ? 6 : 7;
+
+    // Parsuj do 6 liczb: Total, Copied, Skipped, Mismatch, Failed, Extras
+    long long nums[6] = {};
+    int count = 0;
+    for (int i = 0; i < 6; i++) {
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p < '0' || *p > '9') break;
+        long long n = 0;
+        while (*p >= '0' && *p <= '9') { n = n * 10 + (*p - '0'); p++; }
+        nums[count++] = n;
+    }
+
+    if (isDirs && count >= 2) {
+        InterlockedExchange(&dirsCopied, (LONG)nums[1]);
+    }
+    else if (isFiles && count >= 5) {
+        InterlockedExchange(&filesCopied, (LONG)nums[1]);
+        InterlockedExchange(&filesSkipped, (LONG)nums[2]);
+        InterlockedExchange(&filesFailed, (LONG)nums[4]);
+    }
+    else if (isBytes && count >= 2) {
+        InterlockedExchange64(&bytesCopied, nums[1]);
+    }
+
+    return true;
+}
+
+// ============================================================================
 // Parsowanie linii robocopy
 // Format robocopy /BYTES: kolumny oddzielone tabulatorem
 //   \tTAG\t\tSIZE\tFILENAME
@@ -560,6 +541,12 @@ static volatile LONG s_fileNameDirty = 0;
 // ============================================================================
 static void parseLine(const char* line, int len) {
     if (len < 3) return;
+
+    // Parsuj linie podsumowania (Dirs:, Files:, Bytes:) — nadpisuje statystyki inkrementalne
+    if (parseSummaryLine(line)) return;
+
+    // Pomin naglowek podsumowania ("Total Copied Skipped Mismatch FAILED Extras")
+    if (strstr(line, "Mismatch") != NULL && strstr(line, "FAILED") != NULL) return;
 
     // Wykryj typ operacji
     bool isFileOp   = false;
@@ -827,8 +814,7 @@ static LRESULT CALLBACK CopySubclassProc(HWND hwnd, UINT msg, WPARAM wParam,
     if (msg == WM_COPY_LINE) {
         wchar_t* text = (wchar_t*)wParam;
         if (text) {
-            addLogLines(text);
-            refreshLogUI();
+            if (txtLog) txtLog->append(std::wstring(text));
             delete[] text;
         }
         return 0;
@@ -1054,8 +1040,6 @@ void startCopy() {
         progressBar->setMarquee(true);
     }
     if (txtLog) txtLog->clear();
-    s_logLines.clear();
-    s_lastLineComplete = true;
     if (lblStatus) lblStatus->setText(L"\x23F3 Kopiowanie w toku...");
     if (lblCurrentFile) lblCurrentFile->setText(L"Skanowanie...");
     refreshStatsUI();
