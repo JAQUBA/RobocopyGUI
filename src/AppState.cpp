@@ -28,6 +28,7 @@ DEFINE_GUID(IID_IFileOpenDialog_local,  0xD57C7288, 0xD4AD, 0x4768, 0xBE,0x02, 0
 #include <ctime>
 #include <cstring>
 #include <vector>
+#include <deque>
 
 // ============================================================================
 // Definicje zmiennych globalnych
@@ -465,12 +466,72 @@ void updateElapsedTime() {
 }
 
 // ============================================================================
+// Rolling log — ostatnie 200 linii w TextArea, pelny log w pliku robocopy
+// ============================================================================
+static const int MAX_LOG_LINES = 200;
+static std::deque<std::wstring> s_logLines;
+static bool s_lastLineComplete = true;
+
+// Dodaje tekst (moze zawierac wiele linii) do deque, przycina do MAX_LOG_LINES.
+// Sledzi czy ostatnia linia w deque jest kompletna (zakonczyla sie \n)
+// aby poprawnie laczyc fragmenty przychodzace z roznych chunkow pliku.
+static void addLogLines(const std::wstring& text) {
+    size_t start = 0;
+    bool firstSegment = true;
+
+    while (start < text.size()) {
+        size_t pos = text.find(L'\n', start);
+
+        std::wstring segment;
+        bool complete;
+
+        if (pos == std::wstring::npos) {
+            segment = text.substr(start);
+            complete = false;
+        } else {
+            segment = text.substr(start, pos - start);
+            complete = true;
+        }
+        if (!segment.empty() && segment.back() == L'\r') segment.pop_back();
+
+        // Pierwszy segment kontynuuje niekompletna poprzednia linie
+        if (firstSegment && !s_lastLineComplete && !s_logLines.empty()) {
+            s_logLines.back() += segment;
+        } else {
+            s_logLines.push_back(segment);
+        }
+
+        s_lastLineComplete = complete;
+        firstSegment = false;
+
+        if (pos == std::wstring::npos) break;
+        start = pos + 1;
+    }
+    // Przytnij do MAX_LOG_LINES
+    while ((int)s_logLines.size() > MAX_LOG_LINES) {
+        s_logLines.pop_front();
+    }
+}
+
+// Odswieza TextArea — ustawia caly tekst i przewija na dol
+static void refreshLogUI() {
+    if (!txtLog) return;
+    std::wstring full;
+    for (size_t i = 0; i < s_logLines.size(); i++) {
+        if (i > 0) full += L"\r\n";
+        full += s_logLines[i];
+    }
+    txtLog->setText(full);
+    // Przewin na dol
+    SendMessageW(txtLog->getHandle(), WM_VSCROLL, SB_BOTTOM, 0);
+}
+
+// ============================================================================
 // Logowanie do TextArea
 // ============================================================================
 void logMsg(const wchar_t* msg) {
-    if (txtLog) {
-        txtLog->append(std::wstring(msg) + L"\r\n");
-    }
+    addLogLines(std::wstring(msg) + L"\r\n");
+    refreshLogUI();
 }
 
 void logMsg(const std::wstring& msg) {
@@ -482,8 +543,11 @@ void logMsg(const std::wstring& msg) {
 // ============================================================================
 #define WM_COPY_LINE    (WM_APP + 200)
 #define WM_COPY_DONE    (WM_APP + 201)
-#define WM_COPY_FILE    (WM_APP + 202)
 #define WM_COPY_STATS   (WM_APP + 203)
+
+// Ostatnio sparsowana nazwa pliku (aktualizowana z watku, czytana z UI w throttle)
+static wchar_t s_lastFileName[MAX_PATH] = {};
+static volatile LONG s_fileNameDirty = 0;
 
 // ============================================================================
 // Parsowanie linii robocopy
@@ -554,9 +618,9 @@ static void parseLine(const char* line, int len) {
                     while (!wname.empty() && (wname.back() == L'\r' || wname.back() == L'\n' || wname.back() == L' '))
                         wname.pop_back();
                     if (!wname.empty()) {
-                        wchar_t* copy = new wchar_t[wname.size() + 1];
-                        wcscpy(copy, wname.c_str());
-                        PostMessageW(window->getHandle(), WM_COPY_FILE, (WPARAM)copy, 0);
+                        wcsncpy(s_lastFileName, wname.c_str(), MAX_PATH - 1);
+                        s_lastFileName[MAX_PATH - 1] = 0;
+                        InterlockedExchange(&s_fileNameDirty, 1);
                     }
                 }
             }
@@ -617,7 +681,7 @@ static DWORD WINAPI FileTailThread(LPVOID param) {
     std::string pendingLog;
     char buffer[8192];
     DWORD lastUIUpdate = GetTickCount();
-    const DWORD UI_UPDATE_INTERVAL = 250; // ms
+    const DWORD UI_UPDATE_INTERVAL = 500; // ms
 
     if (hFile != INVALID_HANDLE_VALUE) {
         while (!tailThreadStop) {
@@ -760,21 +824,18 @@ static LRESULT CALLBACK CopySubclassProc(HWND hwnd, UINT msg, WPARAM wParam,
     if (msg == WM_COPY_LINE) {
         wchar_t* text = (wchar_t*)wParam;
         if (text) {
-            if (txtLog) txtLog->append(std::wstring(text));
+            addLogLines(text);
+            refreshLogUI();
             delete[] text;
-        }
-        return 0;
-    }
-    if (msg == WM_COPY_FILE) {
-        wchar_t* fname = (wchar_t*)wParam;
-        if (fname) {
-            if (lblCurrentFile) lblCurrentFile->setText(fname);
-            delete[] fname;
         }
         return 0;
     }
     if (msg == WM_COPY_STATS) {
         refreshStatsUI();
+        // Aktualizuj nazwe pliku z bufora watku
+        if (InterlockedExchange(&s_fileNameDirty, 0)) {
+            if (lblCurrentFile) lblCurrentFile->setText(s_lastFileName);
+        }
         return 0;
     }
     if (msg == WM_COPY_DONE) {
@@ -990,6 +1051,8 @@ void startCopy() {
         progressBar->setMarquee(true);
     }
     if (txtLog) txtLog->clear();
+    s_logLines.clear();
+    s_lastLineComplete = true;
     if (lblStatus) lblStatus->setText(L"\x23F3 Kopiowanie w toku...");
     if (lblCurrentFile) lblCurrentFile->setText(L"Skanowanie...");
     refreshStatsUI();
