@@ -22,6 +22,8 @@
 #define CLR_RED         RGB(243, 139, 168)
 #define CLR_YELLOW      RGB(249, 226, 175)
 #define CLR_TEAL        RGB(148, 226, 213)
+#define CLR_PEACH       RGB(250, 179, 135)
+#define CLR_MAUVE       RGB(203, 166, 247)
 
 /* UI chrome */
 #define CLR_BTN_BG      RGB(49, 50, 68)

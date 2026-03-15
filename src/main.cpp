@@ -5,6 +5,9 @@
 
 #include <Core.h>
 #include <UI/SimpleWindow/SimpleWindow.h>
+#include <Util/ConfigManager.h>
+
+#include <objbase.h>
 
 #include "AppState.h"
 #include "AppUI.h"
@@ -13,7 +16,12 @@
 // setup() — Inicjalizacja aplikacji
 // ============================================================================
 void setup() {
-    window = new SimpleWindow(600, 580, "Robocopy GUI - Copy to HomeLab", 101);
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+
+    config = new ConfigManager("robocopy_gui.ini");
+    isAdmin = isRunningAsAdmin();
+
+    window = new SimpleWindow(780, 750, "Robocopy GUI", 101);
     window->init();
 
     window->onClose([]() {
@@ -22,16 +30,26 @@ void setup() {
                 L"Kopiowanie w toku! Czy na pewno zamkn\x0105\x0107?",
                 L"Potwierdzenie", MB_YESNO | MB_ICONWARNING);
             if (ret != IDYES) return;
-            if (procInfo.hProcess) {
-                TerminateProcess(procInfo.hProcess, 1);
+            if (hRobocopyProcess) {
+                TerminateProcess(hRobocopyProcess, 1);
             }
         }
+        saveSettings();
     });
 
     createUI(window);
+    loadSettings();
 }
 
 // ============================================================================
 // loop() — Glowna petla (pusta — wszystko obslugiwane callbackami)
 // ============================================================================
-void loop() {}
+void loop() {
+    static DWORD lastTick = 0;
+    DWORD now = GetTickCount();
+    if (now - lastTick >= 500) {
+        lastTick = now;
+        if (isCopying) updateElapsedTime();
+        if (shutdownCountdownActive) updateShutdownCountdown();
+    }
+}
