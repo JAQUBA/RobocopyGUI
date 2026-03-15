@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (C) 2026 JAQUBA (https://github.com/JAQUBA)
+
 /*
  * theme.h — Dark theme color palette for RobocopyGUI
  */

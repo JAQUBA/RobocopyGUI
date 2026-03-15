@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 JAQUBA (https://github.com/JAQUBA)
+
 import re, os
 Import("env")
 rc = os.path.join(env.subst("$PROJECT_DIR"), "resources.rc")

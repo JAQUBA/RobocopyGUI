@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (C) 2026 JAQUBA (https://github.com/JAQUBA)
+
 // ============================================================================
 // Robocopy GUI — Graficzny interfejs kopiowania na dysk sieciowy
 // Bazuje na: https://github.com/JAQUBA/JQB_WindowsLib

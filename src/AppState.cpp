@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (C) 2026 JAQUBA (https://github.com/JAQUBA)
+
 // ============================================================================
 // AppState — Implementacja stanu globalnego
 // ============================================================================
