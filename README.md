@@ -100,8 +100,6 @@ RobocopyGUI/
 │   ├── app.manifest        # Windows manifest (asInvoker + Common Controls v6)
 │   ├── resources.rc        # Application resources (icon, manifest, version info)
 │   └── icon.ico            # Application icon
-├── scripts/
-│   └── set_progname.py     # Reads InternalName from resources/resources.rc for build
 ├── LICENSE                 # MIT License
 └── src/
     ├── main.cpp            # Entry point (setup/loop)
