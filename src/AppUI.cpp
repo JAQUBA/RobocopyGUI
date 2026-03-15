@@ -17,18 +17,7 @@
 #include <UI/ProgressBar/ProgressBar.h>
 #include <UI/Select/Select.h>
 #include <UI/CheckBox/CheckBox.h>
-
-// ============================================================================
-// Wylaczenie Visual Styles na kontrolkach (potrzebne dla dark theme)
-// CheckBox i Select z visual styles ignoruja SetTextColor z WM_CTLCOLORBTN
-// ============================================================================
-static void disableVisualStyles(HWND hwnd) {
-    static HMODULE hUxTheme = LoadLibraryW(L"uxtheme.dll");
-    typedef HRESULT (WINAPI *SetWindowThemeFunc)(HWND, LPCWSTR, LPCWSTR);
-    static SetWindowThemeFunc pSetWindowTheme = hUxTheme ?
-        (SetWindowThemeFunc)GetProcAddress(hUxTheme, "SetWindowTheme") : nullptr;
-    if (pSetWindowTheme) pSetWindowTheme(hwnd, L"", L"");
-}
+#include <UI/Theme/ThemeUtils.h>
 
 // ============================================================================
 // Pomocnicze
